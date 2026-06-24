@@ -2,29 +2,50 @@ const express = require("express");
 const cors = require("cors");
 
 const app = express();
-app.use(cors());
+
+// ── CORS FIX (IMPORTANT FOR VERCEL + RENDER) ────────────────────────────────
+const allowedOrigins = [
+  "https://bajaj-finance-assesment.vercel.app",
+  "http://localhost:3000"
+];
+
+app.use(cors({
+  origin: function (origin, callback) {
+    if (!origin) return callback(null, true);
+
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(new Error("Not allowed by CORS"));
+  },
+  methods: ["GET", "POST", "OPTIONS"],
+  allowedHeaders: ["Content-Type"]
+}));
+
+// Handle preflight requests
+app.options("*", cors());
+
+// ────────────────────────────────────────────────────────────────────────────
+
 app.use(express.json());
 
 // ── CHANGE THESE TO YOUR OWN DETAILS ──────────────────────────────────────────
-const USER_ID = "johndoe_17091999";          // fullname_ddmmyyyy
-const EMAIL_ID = "john.doe@chitkara.edu.in"; // your college email
-const ROLL_NUMBER = "2310992001";             // your roll number
+const USER_ID = "johndoe_17091999";
+const EMAIL_ID = "john.doe@chitkara.edu.in";
+const ROLL_NUMBER = "2310992001";
 // ──────────────────────────────────────────────────────────────────────────────
 
-/** Validate a single entry. Returns { valid: true, parent, child } or { valid: false }. */
 function parseEdge(raw) {
   const entry = raw.trim();
-
-  // Must match X->Y  where X and Y are exactly one uppercase letter
   const match = entry.match(/^([A-Z])->([A-Z])$/);
   if (!match) return { valid: false };
 
   const [, parent, child] = match;
-  if (parent === child) return { valid: false }; // self-loop
+  if (parent === child) return { valid: false };
   return { valid: true, parent, child };
 }
 
-/** Detect cycle in the adjacency list using DFS. Returns true if cycle found. */
 function hasCycle(nodes, adj) {
   const WHITE = 0, GRAY = 1, BLACK = 2;
   const color = {};
@@ -46,7 +67,6 @@ function hasCycle(nodes, adj) {
   return false;
 }
 
-/** Build nested tree object from root using adjacency list. */
 function buildTree(node, adj) {
   const children = adj[node] || [];
   const obj = {};
@@ -56,7 +76,6 @@ function buildTree(node, adj) {
   return obj;
 }
 
-/** Compute depth (longest root-to-leaf node count). */
 function computeDepth(node, adj) {
   const children = adj[node] || [];
   if (children.length === 0) return 1;
@@ -65,6 +84,7 @@ function computeDepth(node, adj) {
 
 app.post("/bfhl", (req, res) => {
   const data = req.body?.data;
+
   if (!Array.isArray(data)) {
     return res.status(400).json({ error: "data must be an array of strings" });
   }
@@ -72,18 +92,15 @@ app.post("/bfhl", (req, res) => {
   const invalid_entries = [];
   const duplicate_edges = [];
 
-  // Seen edges for duplicate detection
   const seenEdges = new Set();
-  // Valid unique edges
   const validEdges = [];
-  // Track first-parent-wins for multi-parent
-  const firstParent = {}; // child -> parent
+  const firstParent = {};
 
   for (const raw of data) {
     const result = parseEdge(typeof raw === "string" ? raw : String(raw));
 
     if (!result.valid) {
-      invalid_entries.push(typeof raw === "string" ? raw.trim() : String(raw));
+      invalid_entries.push(String(raw).trim());
       continue;
     }
 
@@ -91,7 +108,6 @@ app.post("/bfhl", (req, res) => {
     const key = `${parent}->${child}`;
 
     if (seenEdges.has(key)) {
-      // Only add to duplicate_edges once (first duplicate occurrence)
       if (!duplicate_edges.includes(key)) {
         duplicate_edges.push(key);
       }
@@ -100,9 +116,7 @@ app.post("/bfhl", (req, res) => {
 
     seenEdges.add(key);
 
-    // Multi-parent rule: first-encountered parent wins
     if (firstParent[child] !== undefined && firstParent[child] !== parent) {
-      // Silently discard — child already has a parent
       continue;
     }
 
@@ -110,8 +124,7 @@ app.post("/bfhl", (req, res) => {
     validEdges.push({ parent, child });
   }
 
-  // Build adjacency list and collect all nodes
-  const adj = {};   // parent -> [children]
+  const adj = {};
   const allNodes = new Set();
 
   for (const { parent, child } of validEdges) {
@@ -121,12 +134,10 @@ app.post("/bfhl", (req, res) => {
     allNodes.add(child);
   }
 
-  // Find roots: nodes that never appear as a child
   const childNodes = new Set(validEdges.map((e) => e.child));
   const roots = [...allNodes].filter((n) => !childNodes.has(n));
 
-  // BFS/DFS to group connected components (undirected view for grouping)
-  const undirected = {}; // for connectivity only
+  const undirected = {};
   for (const { parent, child } of validEdges) {
     if (!undirected[parent]) undirected[parent] = [];
     if (!undirected[child]) undirected[child] = [];
@@ -137,44 +148,45 @@ app.post("/bfhl", (req, res) => {
   const visited = new Set();
   const components = [];
 
-  function bfsComponent(start) {
+  function bfs(start) {
     const queue = [start];
     const group = new Set();
     visited.add(start);
+
     while (queue.length) {
       const node = queue.shift();
       group.add(node);
-      for (const neighbour of (undirected[node] || [])) {
-        if (!visited.has(neighbour)) {
-          visited.add(neighbour);
-          queue.push(neighbour);
+
+      for (const n of (undirected[node] || [])) {
+        if (!visited.has(n)) {
+          visited.add(n);
+          queue.push(n);
         }
       }
     }
+
     return group;
   }
 
   for (const node of allNodes) {
     if (!visited.has(node)) {
-      components.push(bfsComponent(node));
+      components.push(bfs(node));
     }
   }
 
-  // Build hierarchies
   const hierarchies = [];
 
   for (const group of components) {
     const groupNodes = [...group];
 
-    // Find root(s) of this component (nodes not a child)
-    const groupRoots = groupNodes.filter((n) => !childNodes.has(n) || !group.has(n) || roots.includes(n));
-    // More precise: a root of this group = in group AND not a child in any edge within the group
     const groupChildNodes = new Set(
-      validEdges.filter((e) => group.has(e.parent) && group.has(e.child)).map((e) => e.child)
+      validEdges
+        .filter((e) => group.has(e.parent) && group.has(e.child))
+        .map((e) => e.child)
     );
+
     const groupActualRoots = groupNodes.filter((n) => !groupChildNodes.has(n));
 
-    // Build sub-adj for this group only
     const groupAdj = {};
     for (const { parent, child } of validEdges) {
       if (group.has(parent) && group.has(child)) {
@@ -186,33 +198,30 @@ app.post("/bfhl", (req, res) => {
     const cyclic = hasCycle(groupNodes, groupAdj);
 
     if (cyclic) {
-      // Pure cycle: use lex-smallest node as root
       const cycleRoot = groupNodes.sort()[0];
       hierarchies.push({ root: cycleRoot, tree: {}, has_cycle: true });
     } else {
-      // Sort roots lexicographically so output is deterministic
       const sortedRoots = groupActualRoots.sort();
+
       for (const root of sortedRoots) {
         const tree = {};
         tree[root] = buildTree(root, groupAdj);
         const depth = computeDepth(root, groupAdj);
+
         hierarchies.push({ root, tree, depth });
       }
     }
   }
 
-  // Summary
-  const nonCyclicTrees = hierarchies.filter((h) => !h.has_cycle);
-  const totalTrees = nonCyclicTrees.length;
-  const totalCycles = hierarchies.filter((h) => h.has_cycle).length;
+  const nonCyclicTrees = hierarchies.filter(h => !h.has_cycle);
 
   let largestTreeRoot = "";
   if (nonCyclicTrees.length > 0) {
-    // Sort by depth desc, then lex asc for tie-breaking
     const sorted = [...nonCyclicTrees].sort((a, b) => {
       if (b.depth !== a.depth) return b.depth - a.depth;
       return a.root.localeCompare(b.root);
     });
+
     largestTreeRoot = sorted[0].root;
   }
 
@@ -224,15 +233,16 @@ app.post("/bfhl", (req, res) => {
     invalid_entries,
     duplicate_edges,
     summary: {
-      total_trees: totalTrees,
-      total_cycles: totalCycles,
-      largest_tree_root: largestTreeRoot,
-    },
+      total_trees: nonCyclicTrees.length,
+      total_cycles: hierarchies.filter(h => h.has_cycle).length,
+      largest_tree_root: largestTreeRoot
+    }
   });
 });
 
-// Health check
-app.get("/", (req, res) => res.json({ status: "BFHL API running", endpoint: "POST /bfhl" }));
+app.get("/", (req, res) => {
+  res.json({ status: "BFHL API running", endpoint: "POST /bfhl" });
+});
 
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => console.log(`BFHL API listening on port ${PORT}`));
