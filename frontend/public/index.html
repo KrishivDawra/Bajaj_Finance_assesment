@@ -442,12 +442,13 @@
   </div>
 
 </div>
-
 <script>
+const API_URL = "https://bajaj-finance-assesment.onrender.com/bfhl";
+
 const EXAMPLES = {
   basic: 'A->B, A->C, B->D, C->E',
   cycle: 'X->Y, Y->Z, Z->X',
-  full: 'A->B, A->C, B->D, C->E, E->F, X->Y, Y->Z, Z->X, P->Q, Q->R, G->H, G->H, G->I, hello, 1->2, A->',
+  full: 'A->B, A->C, B->D, C->E, E->F, X->Y, Y->Z, Z->X, P->Q, Q->R, G->H, G->I',
   diamond: 'A->B, A->C, B->D, C->D, D->E',
   clear: ''
 };
@@ -460,13 +461,12 @@ function parseInput(raw) {
   return raw
     .split(/[\n,]+/)
     .map(s => s.trim())
-    .filter(s => s.length > 0);
+    .filter(Boolean);
 }
 
 async function submit() {
   const btn = document.getElementById('submit-btn');
   const rawInput = document.getElementById('input-data').value;
-  const apiUrl = document.getElementById('api-url').value.trim();
   const output = document.getElementById('output');
 
   const data = parseInput(rawInput);
@@ -476,9 +476,11 @@ async function submit() {
   output.innerHTML = '';
 
   try {
-    const res = await fetch(apiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    const res = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({ data })
     });
 
@@ -489,6 +491,7 @@ async function submit() {
 
     const json = await res.json();
     renderResult(json, output);
+
   } catch (err) {
     output.innerHTML = `<div class="error-box">⚠ ${err.message}</div>`;
   } finally {
@@ -499,101 +502,86 @@ async function submit() {
 
 function renderResult(r, container) {
   const s = r.summary || {};
-  const trees = (r.hierarchies || []).filter(h => !h.has_cycle);
-  const cycles = (r.hierarchies || []).filter(h => h.has_cycle);
 
   let html = '';
 
-  // ── User info ──
+  // User info
   html += `<div class="user-row">
-    <div class="user-field"><span class="k">User ID</span><span class="v">${r.user_id || '—'}</span></div>
-    <div class="user-field"><span class="k">Email</span><span class="v">${r.email_id || '—'}</span></div>
-    <div class="user-field"><span class="k">Roll No.</span><span class="v">${r.college_roll_number || '—'}</span></div>
+    <div class="user-field"><span class="k">User ID</span><span class="v">${r.user_id}</span></div>
+    <div class="user-field"><span class="k">Email</span><span class="v">${r.email_id}</span></div>
+    <div class="user-field"><span class="k">Roll No.</span><span class="v">${r.college_roll_number}</span></div>
   </div>`;
 
-  // ── Summary cards ──
+  // Summary
   html += `<div class="summary-grid">
-    <div class="summary-card"><div class="val">${s.total_trees ?? 0}</div><div class="lbl">Valid Trees</div></div>
-    <div class="summary-card"><div class="val" style="color:var(--red)">${s.total_cycles ?? 0}</div><div class="lbl">Cycles</div></div>
-    <div class="summary-card"><div class="val" style="color:var(--green)">${s.largest_tree_root || '—'}</div><div class="lbl">Deepest Root</div></div>
+    <div class="summary-card">
+      <div class="val">${s.total_trees ?? 0}</div>
+      <div class="lbl">Valid Trees</div>
+    </div>
+    <div class="summary-card">
+      <div class="val">${s.total_cycles ?? 0}</div>
+      <div class="lbl">Cycles</div>
+    </div>
+    <div class="summary-card">
+      <div class="val">${s.largest_tree_root || '—'}</div>
+      <div class="lbl">Deepest Root</div>
+    </div>
   </div>`;
 
-  // ── Hierarchies ──
-  if (r.hierarchies && r.hierarchies.length > 0) {
-    html += `<div class="hierarchies-title">Hierarchies (${r.hierarchies.length})</div>`;
-    html += `<div class="h-grid">`;
+  // Hierarchies
+  if (r.hierarchies?.length) {
+    html += `<div class="hierarchies-title">Hierarchies</div><div class="h-grid">`;
+
     for (const h of r.hierarchies) {
       html += `<div class="h-card">
         <div class="h-card-header">
           <span class="root-badge">${h.root}</span>
-          ${h.has_cycle ? '<span class="cycle-tag">Cycle</span>' : ''}
-          ${!h.has_cycle && h.depth != null ? `<span class="depth-tag">depth ${h.depth}</span>` : ''}
+          ${h.has_cycle ? `<span class="cycle-tag">Cycle</span>` : ''}
+          ${h.depth ? `<span class="depth-tag">depth ${h.depth}</span>` : ''}
         </div>
-        ${h.has_cycle
-          ? `<div class="cycle-msg">⟳ Cyclic group — no tree structure</div>`
-          : `<div class="tree-render">${renderTreeASCII(h.root, h.tree, '', true)}</div>`
+        ${
+          h.has_cycle
+            ? `<div class="cycle-msg">Cycle detected — no tree</div>`
+            : `<pre class="tree-render">${JSON.stringify(h.tree, null, 2)}</pre>`
         }
       </div>`;
     }
+
     html += `</div>`;
   }
 
-  // ── Invalid + Duplicates ──
-  const inv = r.invalid_entries || [];
-  const dup = r.duplicate_edges || [];
-
+  // Invalid entries
   html += `<div class="tags-section">
     <div class="section-label">Invalid Entries</div>
     <div class="tags-row">
-      ${inv.length ? inv.map(e => `<span class="tag invalid">${escHtml(e)}</span>`).join('') : '<span class="tag none">none</span>'}
+      ${(r.invalid_entries?.length
+        ? r.invalid_entries.map(e => `<span class="tag invalid">${e}</span>`).join('')
+        : `<span class="tag none">none</span>`)}
     </div>
   </div>`;
 
+  // Duplicate edges
   html += `<div class="tags-section">
     <div class="section-label">Duplicate Edges</div>
     <div class="tags-row">
-      ${dup.length ? dup.map(e => `<span class="tag dup">${escHtml(e)}</span>`).join('') : '<span class="tag none">none</span>'}
+      ${(r.duplicate_edges?.length
+        ? r.duplicate_edges.map(e => `<span class="tag dup">${e}</span>`).join('')
+        : `<span class="tag none">none</span>`)}
     </div>
   </div>`;
-
-  // ── Raw JSON ──
-  html += `<button class="raw-toggle" onclick="toggleRaw(this)">Show raw JSON</button>`;
-  html += `<pre class="raw-json">${escHtml(JSON.stringify(r, null, 2))}</pre>`;
 
   container.innerHTML = html;
 }
 
-function renderTreeASCII(node, treeObj, prefix, isLast) {
-  // treeObj is the full tree, e.g. { A: { B: { D: {} }, C: {} } }
-  // We need to recurse into the nested object starting at node
-  const children = treeObj[node] ? Object.keys(treeObj[node]) : [];
-  let out = (prefix ? (isLast ? '└── ' : '├── ') : '') + node + '\n';
-  const childPrefix = prefix + (isLast ? '    ' : '│   ');
-  children.forEach((child, i) => {
-    const last = i === children.length - 1;
-    out += renderTreeASCII(child, treeObj[node], childPrefix, last);
-  });
-  return out;
-}
-
-function toggleRaw(btn) {
-  const pre = btn.nextElementSibling;
-  const showing = pre.classList.toggle('visible');
-  btn.textContent = showing ? 'Hide raw JSON' : 'Show raw JSON';
-}
-
-function escHtml(str) {
-  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
-
-// Allow Enter in textarea to not submit; Ctrl+Enter submits
-document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('input-data').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
-  });
-  // Pre-fill full example
-  fillExample('full');
+// Enter = submit
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    submit();
+  }
 });
+
+// preload
+fillExample("full");
 </script>
 </body>
 </html>
